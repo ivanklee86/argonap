@@ -12,6 +12,9 @@
 #     project-specific replaces don't belong in go.mod (use a go.work file for local development).
 #   - .github/workflows/ci.yaml: ARGOCD_VERSION (the argocd CLI used by tests)
 #   - .devcontainer/Dockerfile: quay.io/argoproj/argocd image (the argocd CLI in the devcontainer)
+#   - integration/kubernetes/argocd/Chart.yaml + Chart.lock: the argo-helm argo-cd chart that deploys
+#     Argo CD into the test cluster. Chart versions differ from Argo CD's, so check compares the
+#     chart's appVersion, and bump picks the newest chart release whose appVersion is <vX.Y.Z>.
 #
 # Portable to BSD/macOS userland: POSIX sed classes, no sed -i.
 set -euo pipefail
@@ -20,6 +23,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GOMOD="${ROOT}/go.mod"
 CI="${ROOT}/.github/workflows/ci.yaml"
 DOCKERFILE="${ROOT}/.devcontainer/Dockerfile"
+CHART_DIR="${ROOT}/integration/kubernetes/argocd"
+HELM_REPO="https://argoproj.github.io/argo-helm"
+CHART="argo-cd"
 MAJOR=3
 MODULE="github.com/argoproj/argo-cd/v${MAJOR}"
 
@@ -60,6 +66,29 @@ replaces() {
   ' | sort
 }
 
+# Run helm against a throwaway repo config and cache, so the user's own 'helm repo' setup is
+# neither needed nor touched.
+helm_isolated() {
+  HELM_REPOSITORY_CONFIG="${WORK}/helm/repositories.yaml" \
+    HELM_REPOSITORY_CACHE="${WORK}/helm/cache" \
+    helm "$@"
+}
+
+# The argo-cd chart version Chart.yaml / Chart.lock pin: the "version:" line after "name: argo-cd".
+chart_version() {
+  awk -v chart="${CHART}" '
+    $0 ~ "^[[:space:]]*-[[:space:]]*name:[[:space:]]*" chart "[[:space:]]*$" { found = 1; next }
+    found && /^[[:space:]]*-/ { found = 0 }
+    found && /^[[:space:]]*version:/ { print $2; exit }
+  ' "$1"
+}
+
+# The Argo CD release a chart version ships.
+chart_app_version() {
+  helm_isolated show chart "${CHART}" --repo "${HELM_REPO}" --version "$1" \
+    | sed -nE 's/^appVersion:[[:space:]]*"?([^"[:space:]]+)"?.*/\1/p'
+}
+
 check() {
   local version status=0
   version="$(pinned_version)"
@@ -82,6 +111,25 @@ check() {
   if [[ "${docker_version}" != "${version}" ]]; then
     echo ".devcontainer/Dockerfile argocd image is '${docker_version}', go.mod pins argo-cd ${version}"
     status=1
+  fi
+
+  local chart_yaml chart_lock chart_app
+  chart_yaml="$(chart_version "${CHART_DIR}/Chart.yaml")"
+  chart_lock="$(chart_version "${CHART_DIR}/Chart.lock")"
+  if [[ -z "${chart_yaml}" ]]; then
+    echo "integration/kubernetes/argocd/Chart.yaml has no ${CHART} dependency"
+    status=1
+  else
+    if [[ "${chart_lock}" != "${chart_yaml}" ]]; then
+      echo "integration/kubernetes/argocd/Chart.lock pins ${CHART} chart '${chart_lock}', Chart.yaml pins '${chart_yaml}'"
+      status=1
+    fi
+    chart_app="$(chart_app_version "${chart_yaml}")" \
+      || die "could not read ${CHART} chart ${chart_yaml} from ${HELM_REPO}"
+    if [[ "${chart_app}" != "${version}" ]]; then
+      echo "integration/kubernetes/argocd ${CHART} chart ${chart_yaml} deploys Argo CD '${chart_app}', go.mod pins argo-cd ${version}"
+      status=1
+    fi
   fi
 
   if [[ ${status} -ne 0 ]]; then
@@ -141,12 +189,30 @@ this script and the ${MODULE} imports (and renovate.json's argocd group) first, 
   fi
   fetch_upstream "${version}"
 
+  # Also before any edit: the newest (non-prerelease) chart release that ships this Argo CD version.
+  local chart
+  helm_isolated repo add argo "${HELM_REPO}" >/dev/null \
+    || die "could not add helm repo ${HELM_REPO}"
+  chart="$(helm_isolated search repo "argo/${CHART}" --versions -o json \
+    | jq -r --arg v "${version}" --arg n "argo/${CHART}" \
+      '[.[] | select(.name == $n and .app_version == $v)][0].version // empty')"
+  [[ -n "${chart}" ]] || die "no ${CHART} chart release in ${HELM_REPO} ships Argo CD ${version} yet"
+
   cd "${ROOT}"
   sync_replace_block "${version}"
   go get "${MODULE}@${version}"
   go mod tidy
   sed_inplace "s/^([[:space:]]*ARGOCD_VERSION: )[^[:space:]]+/\1${version}/" "${CI}"
   sed_inplace "s#(quay\.io/argoproj/argocd:)[^[:space:]]+#\1${version}#" "${DOCKERFILE}"
+  awk -v chart="${CHART}" -v new="${chart}" '
+    $0 ~ "^[[:space:]]*-[[:space:]]*name:[[:space:]]*" chart "[[:space:]]*$" { found = 1; print; next }
+    found && /^[[:space:]]*-/ { found = 0 }
+    found && /^[[:space:]]*version:/ { sub(/version:.*/, "version: " new); found = 0 }
+    { print }
+  ' "${CHART_DIR}/Chart.yaml" >"${WORK}/Chart.yaml"
+  cat "${WORK}/Chart.yaml" >"${CHART_DIR}/Chart.yaml"
+  (cd "${CHART_DIR}" && helm_isolated dependency update >/dev/null) \
+    || die "helm dependency update failed in ${CHART_DIR}"
   check
 }
 
