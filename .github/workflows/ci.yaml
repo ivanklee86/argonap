@@ -61,9 +61,10 @@ jobs:
         prek-version: v0.5.11 # github-releases/j178/prek
 
   argocd-lockstep:
-    # go.mod's replace block, the CI argocd CLI and the devcontainer argocd image all have to match
-    # the pinned argo-cd module. Renovate can't keep them in step on its own, so this names the
-    # drift directly instead of leaving it to surface as a confusing build or test failure.
+    # go.mod's replace block, the CI argocd CLI, the devcontainer argocd image and the test cluster's
+    # argo-cd Helm chart (by appVersion) all have to match the pinned argo-cd module. Renovate can't
+    # keep them in step on its own, so this names the drift directly instead of leaving it to surface
+    # as a confusing build or test failure.
     runs-on: ubuntu-latest
     steps:
     - name: Checkout code
@@ -86,7 +87,7 @@ jobs:
     env:
       # Tracked by Renovate (renovate.json customManagers); keep in step with .devcontainer/Dockerfile.
       K3D_VERSION: v5.9.0 # github-releases/k3d-io/k3d
-      ARGOCD_VERSION: v3.6.2 # github-releases/argoproj/argo-cd
+      ARGOCD_VERSION: v3.6.3 # github-releases/argoproj/argo-cd
     steps:
     - name: Checkout code
       uses: actions/checkout@v7

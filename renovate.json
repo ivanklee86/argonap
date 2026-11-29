@@ -148,11 +148,12 @@
       "platformAutomerge": true
     },
     {
-      "description": "Every Argo CD touchpoint moves together and only on demand (tangle ADR 0015): approve from the Dependency Dashboard, then run 'task argocd:bump VERSION=<version>' on the PR to resync go.mod's replace block; CI's argocd-lockstep job fails until then. Last, so it overrides the k8s group and the automerge rules above.",
+      "description": "Every Argo CD touchpoint moves together and only on demand (tangle ADR 0015): approve from the Dependency Dashboard, then run 'task argocd:bump VERSION=<version>' on the PR to resync go.mod's replace block and the test cluster's argo-cd Helm chart; CI's argocd-lockstep job fails until then. Last, so it overrides the k8s group and the automerge rules above.",
       "matchPackageNames": [
         "github.com/argoproj/argo-cd/v3",
         "argoproj/argo-cd",
-        "quay.io/argoproj/argocd"
+        "quay.io/argoproj/argocd",
+        "argo-cd"
       ],
       "groupName": "argocd",
       "dependencyDashboardApproval": true,
