@@ -4,7 +4,7 @@ servers: 1
 agents: 1
 # Pinned rather than k3d's default so the Kubernetes version only moves with a deliberate
 # (Renovate) bump. Keep it within Argo CD's tested Kubernetes versions.
-image: rancher/k3s:v1.37.2-k3s1
+image: rancher/k3s:v1.37.4-k3s1
 ports:
   - port: 8080:80
     nodeFilters:
